@@ -1,7 +1,12 @@
 import sys
-from PyQt6.QtWidgets import *
-app = QApplication(sys.argv)
-window = QWidget()
-window.resize(300, 150)
-window.show()
-sys.exit(app.exec())
+from PyQt6.QtWidgets import QApplication
+from ui.login_window import LoginWindow
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+
+    # запускает окно авторизации
+    window = LoginWindow()
+    window.show()
+
+    sys.exit(app.exec())
