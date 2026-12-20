@@ -1,8 +1,103 @@
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTableWidget,
                              QTableWidgetItem, QPushButton, QLabel, QDialog,
-                             QFormLayout, QComboBox, QDoubleSpinBox, QMessageBox)
+                             QFormLayout, QComboBox, QDoubleSpinBox, QMessageBox,
+                             QLineEdit)
 from PyQt6.QtCore import QDateTime
 from db.connection import get_connection
+
+
+class AddSupplierDialog(QDialog):
+    #Быстрое добавление поставщика
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Новый поставщик")
+        self.resize(350, 150)
+        layout = QFormLayout()
+        self.name_edit = QLineEdit()
+        self.contact_edit = QLineEdit()
+        layout.addRow("Название:", self.name_edit)
+        layout.addRow("Контакты:", self.contact_edit)
+        btn_layout = QHBoxLayout()
+        ok = QPushButton("ОК"); cancel = QPushButton("Отмена")
+        ok.clicked.connect(self.handle_save)
+        cancel.clicked.connect(self.reject)
+        btn_layout.addWidget(ok); btn_layout.addWidget(cancel)
+        layout.addRow(btn_layout)
+        self.setLayout(layout)
+
+    def handle_save(self):
+        name = self.name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Ошибка", "Введите название")
+            return
+        conn = get_connection()
+        if not conn:
+            return
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT INTO suppliers (name, contact_info) VALUES (%s, %s)",
+                (name, self.contact_edit.text().strip())
+            )
+            conn.commit()
+            self.new_id = cursor.lastrowid
+            self.new_name = name
+            cursor.close()
+            self.accept()
+        except Exception as e:
+            QMessageBox.critical(self, "Ошибка", f"Не удалось добавить:\n{e}")
+        finally:
+            conn.close()
+
+
+class AddMaterialDialog(QDialog):
+    #Быстрое добавление сырья
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Новое сырьё")
+        self.resize(350, 180)
+        layout = QFormLayout()
+        self.name_edit = QLineEdit()
+        self.unit_edit = QLineEdit("кг")
+        self.price_spin = QDoubleSpinBox()
+        self.price_spin.setRange(0.01, 1000000)
+        self.price_spin.setDecimals(2)
+        self.price_spin.setSuffix(" ₽")
+        layout.addRow("Название:", self.name_edit)
+        layout.addRow("Ед. изм.:", self.unit_edit)
+        layout.addRow("Цена за ед.:", self.price_spin)
+        btn_layout = QHBoxLayout()
+        ok = QPushButton("ОК"); cancel = QPushButton("Отмена")
+        ok.clicked.connect(self.handle_save)
+        cancel.clicked.connect(self.reject)
+        btn_layout.addWidget(ok); btn_layout.addWidget(cancel)
+        layout.addRow(btn_layout)
+        self.setLayout(layout)
+
+    def handle_save(self):
+        name = self.name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Ошибка", "Введите название")
+            return
+        conn = get_connection()
+        if not conn:
+            return
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT INTO raw_materials (name, unit, price_per_unit) VALUES (%s, %s, %s)",
+                (name, self.unit_edit.text().strip() or "кг", self.price_spin.value())
+            )
+            conn.commit()
+            self.new_id = cursor.lastrowid
+            self.new_name = name
+            self.new_price = self.price_spin.value()
+            cursor.close()
+            self.accept()
+        except Exception as e:
+            QMessageBox.critical(self, "Ошибка", f"Не удалось добавить:\n{e}")
+        finally:
+            conn.close()
 
 
 class PurchaseDialog(QDialog):
@@ -10,12 +105,30 @@ class PurchaseDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Оформление закупки")
-        self.resize(400, 250)
+        self.resize(450, 300)
 
         layout = QFormLayout()
 
+        # Поставщик + кнопка добавления
+        sup_row = QHBoxLayout()
         self.supplier_combo = QComboBox()
+        add_sup_btn = QPushButton("+")
+        add_sup_btn.setFixedWidth(30)
+        add_sup_btn.setToolTip("Добавить нового поставщика")
+        add_sup_btn.clicked.connect(self.add_supplier)
+        sup_row.addWidget(self.supplier_combo)
+        sup_row.addWidget(add_sup_btn)
+
+        # Сырьё + кнопка добавления
+        mat_row = QHBoxLayout()
         self.material_combo = QComboBox()
+        add_mat_btn = QPushButton("+")
+        add_mat_btn.setFixedWidth(30)
+        add_mat_btn.setToolTip("Добавить новое сырьё")
+        add_mat_btn.clicked.connect(self.add_material)
+        mat_row.addWidget(self.material_combo)
+        mat_row.addWidget(add_mat_btn)
+
         self.weight_spin = QDoubleSpinBox()
         self.weight_spin.setRange(0.01, 100000.0)
         self.weight_spin.setDecimals(2)
@@ -25,8 +138,8 @@ class PurchaseDialog(QDialog):
         self.price_label = QLabel("—")
         self.total_label = QLabel("0.00 ₽")
 
-        layout.addRow("Поставщик:", self.supplier_combo)
-        layout.addRow("Сырьё:", self.material_combo)
+        layout.addRow("Поставщик:", sup_row)
+        layout.addRow("Сырьё:", mat_row)
         layout.addRow("Вес:", self.weight_spin)
         layout.addRow("Цена за кг:", self.price_label)
         layout.addRow("Итого:", self.total_label)
@@ -63,6 +176,22 @@ class PurchaseDialog(QDialog):
         finally:
             conn.close()
 
+    def add_supplier(self):
+        dlg = AddSupplierDialog(self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.supplier_combo.addItem(dlg.new_name, dlg.new_id)
+            self.supplier_combo.setCurrentIndex(self.supplier_combo.count() - 1)
+
+    def add_material(self):
+        dlg = AddMaterialDialog(self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.material_combo.addItem(
+                f"{dlg.new_name} ({dlg.new_price:.2f} ₽/кг)",
+                (dlg.new_id, dlg.new_price)
+            )
+            self.material_combo.setCurrentIndex(self.material_combo.count() - 1)
+            self.update_total()
+
     def update_total(self):
         data = self.material_combo.currentData()
         if not data:
@@ -89,11 +218,11 @@ class PurchaseDialog(QDialog):
             QMessageBox.critical(self, "Ошибка", "Нет подключения к БД")
             return
 
+        cursor = None
         try:
             cursor = conn.cursor()
             conn.start_transaction()
 
-            # 1. Создаём закупку
             cursor.execute("""
                 INSERT INTO purchases 
                     (supplier_id, raw_material_id, weight, total_price, purchase_date, user_id)
@@ -101,7 +230,6 @@ class PurchaseDialog(QDialog):
             """, (supplier_id, material_id, weight, total_price, self.parent().user_data['id']))
             purchase_id = cursor.lastrowid
 
-            # 2. Создаём запись о расходе в финансах
             cursor.execute("""
                 INSERT INTO finance_transactions
                     (trans_type, amount, trans_date, description, purchase_id)
@@ -117,7 +245,8 @@ class PurchaseDialog(QDialog):
             conn.rollback()
             QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить закупку:\n{e}")
         finally:
-            cursor.close()
+            if cursor:
+                cursor.close()
             conn.close()
 
 
@@ -157,6 +286,7 @@ class PurchaseTab(QWidget):
         conn = get_connection()
         if not conn:
             return
+        cursor = None
         try:
             cursor = conn.cursor()
             cursor.execute("""
@@ -179,10 +309,11 @@ class PurchaseTab(QWidget):
                 self.table.setItem(i, 5, QTableWidgetItem(f"{float(row[5]):.2f}"))
                 self.table.setItem(i, 6, QTableWidgetItem(row[6]))
             self.table.resizeColumnsToContents()
-            cursor.close()
         except Exception as e:
             print(f"Ошибка загрузки закупок: {e}")
         finally:
+            if cursor:
+                cursor.close()
             conn.close()
 
     def open_dialog(self):
