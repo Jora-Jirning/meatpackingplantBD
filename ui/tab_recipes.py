@@ -2,12 +2,12 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTableWidget,
                              QTableWidgetItem, QPushButton, QLabel, QDialog,
                              QFormLayout, QComboBox, QDoubleSpinBox, QMessageBox,
                              QLineEdit, QPlainTextEdit)
-from PyQt6.QtCore import Qt
 from db.connection import get_connection
+from ui.widgets import make_action_buttons, wrap_top_panel
+from functools import partial
 
 
 class AddProductDialog(QDialog):
-    #Быстрое добавление новой продукции в справочник
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Новая продукция")
@@ -15,6 +15,7 @@ class AddProductDialog(QDialog):
         layout = QFormLayout()
 
         self.name_edit = QLineEdit()
+
         self.shelf_spin = QDoubleSpinBox()
         self.shelf_spin.setRange(1, 365)
         self.shelf_spin.setDecimals(0)
@@ -32,11 +33,14 @@ class AddProductDialog(QDialog):
         layout.addRow("Наценка:", self.markup_spin)
 
         btn_layout = QHBoxLayout()
-        ok = QPushButton("ОК"); cancel = QPushButton("Отмена")
+        ok = QPushButton("ОК")
+        cancel = QPushButton("Отмена")
         ok.clicked.connect(self.handle_save)
         cancel.clicked.connect(self.reject)
-        btn_layout.addWidget(ok); btn_layout.addWidget(cancel)
+        btn_layout.addWidget(ok)
+        btn_layout.addWidget(cancel)
         layout.addRow(btn_layout)
+
         self.setLayout(layout)
 
     def handle_save(self):
@@ -47,6 +51,7 @@ class AddProductDialog(QDialog):
         conn = get_connection()
         if not conn:
             return
+        cursor = None
         try:
             cursor = conn.cursor()
             cursor.execute(
@@ -57,17 +62,16 @@ class AddProductDialog(QDialog):
             conn.commit()
             self.new_id = cursor.lastrowid
             self.new_name = name
-            self.new_shelf = int(self.shelf_spin.value())
-            cursor.close()
             self.accept()
         except Exception as e:
             QMessageBox.critical(self, "Ошибка", f"Не удалось добавить:\n{e}")
         finally:
+            if cursor:
+                cursor.close()
             conn.close()
 
 
 class IngredientRow(QWidget):
-    #Строка ингредиента: выбор сырья + количество + удалить
     def __init__(self, materials, parent=None):
         super().__init__(parent)
         layout = QHBoxLayout()
@@ -86,6 +90,7 @@ class IngredientRow(QWidget):
 
         del_btn = QPushButton("✕")
         del_btn.setFixedWidth(30)
+        del_btn.setStyleSheet("padding: 0px; margin: 0px;")
         del_btn.clicked.connect(self._remove)
 
         layout.addWidget(self.material_combo)
@@ -95,7 +100,6 @@ class IngredientRow(QWidget):
         self.setLayout(layout)
 
     def _remove(self):
-        # сообщаем родителю, что нас надо убрать
         if self.parent():
             self.parent().remove_ingredient_row(self)
 
@@ -104,7 +108,6 @@ class IngredientRow(QWidget):
 
 
 class IngredientsContainer(QWidget):
-    #Контейнер для строк ингредиентов
     def __init__(self, parent=None):
         super().__init__(parent)
         self.materials = []
@@ -143,18 +146,18 @@ class RecipeDialog(QDialog):
     def __init__(self, parent=None, recipe_id=None):
         super().__init__(parent)
         self.recipe_id = recipe_id
-        self.setWindowTitle("Рецептура" if not recipe_id else "Редактирование рецептуры")
+        self.setWindowTitle(
+            "Рецептура" if not recipe_id else f"Рецептура №{recipe_id}"
+        )
         self.resize(600, 500)
 
         layout = QVBoxLayout()
         form = QFormLayout()
 
-        # Продукция + кнопка добавить
         prod_row = QHBoxLayout()
         self.product_combo = QComboBox()
         add_prod_btn = QPushButton("+")
         add_prod_btn.setFixedWidth(30)
-        add_prod_btn.setToolTip("Добавить новую продукцию")
         add_prod_btn.clicked.connect(self.add_product)
         prod_row.addWidget(self.product_combo)
         prod_row.addWidget(add_prod_btn)
@@ -166,7 +169,6 @@ class RecipeDialog(QDialog):
 
         layout.addLayout(form)
 
-        # Ингредиенты
         layout.addWidget(QLabel("Ингредиенты (сырьё и количество):"))
         self.ingredients_container = IngredientsContainer(self)
         layout.addWidget(self.ingredients_container)
@@ -175,7 +177,6 @@ class RecipeDialog(QDialog):
         add_ing_btn.clicked.connect(lambda: self.ingredients_container.add_row())
         layout.addWidget(add_ing_btn)
 
-        # Кнопки
         btn_layout = QHBoxLayout()
         ok_btn = QPushButton("ОК")
         cancel_btn = QPushButton("Отмена")
@@ -186,27 +187,26 @@ class RecipeDialog(QDialog):
         layout.addLayout(btn_layout)
 
         self.setLayout(layout)
-
         self.load_data()
 
     def load_data(self):
         conn = get_connection()
         if not conn:
             return
+        cursor = None
         try:
             cursor = conn.cursor()
 
-            # Справочник продукции
             cursor.execute("SELECT id, name FROM products ORDER BY name")
             for pid, name in cursor.fetchall():
                 self.product_combo.addItem(name, pid)
 
-            # Справочник сырья
-            cursor.execute("SELECT id, name, unit FROM raw_materials ORDER BY name")
+            cursor.execute(
+                "SELECT id, name, unit FROM raw_materials ORDER BY name"
+            )
             materials = cursor.fetchall()
             self.ingredients_container.set_materials(materials)
 
-            # Если редактируем — подгружаем существующие данные
             if self.recipe_id:
                 cursor.execute(
                     "SELECT product_id, description FROM recipes WHERE id = %s",
@@ -225,13 +225,14 @@ class RecipeDialog(QDialog):
                     (self.recipe_id,)
                 )
                 for mid, amount in cursor.fetchall():
-                    self.ingredients_container.add_row(material_id=mid, amount=amount)
+                    self.ingredients_container.add_row(
+                        material_id=mid, amount=amount
+                    )
             else:
-                # Пустая форма — одна строка по умолчанию
                 self.ingredients_container.add_row()
-
-            cursor.close()
         finally:
+            if cursor:
+                cursor.close()
             conn.close()
 
     def add_product(self):
@@ -251,7 +252,6 @@ class RecipeDialog(QDialog):
             QMessageBox.warning(self, "Ошибка", "Добавьте хотя бы один ингредиент")
             return
 
-        # Проверяем, что нет дублей сырья
         material_ids = [m for m, _ in ingredients]
         if len(material_ids) != len(set(material_ids)):
             QMessageBox.warning(self, "Ошибка", "Ингредиенты не должны повторяться")
@@ -266,10 +266,11 @@ class RecipeDialog(QDialog):
             conn.start_transaction()
 
             if self.recipe_id:
-                # Обновление: меняем основную запись и пересоздаём ингредиенты
                 cursor.execute(
                     "UPDATE recipes SET product_id = %s, description = %s WHERE id = %s",
-                    (product_id, self.desc_edit.toPlainText().strip(), self.recipe_id)
+                    (product_id,
+                     self.desc_edit.toPlainText().strip(),
+                     self.recipe_id)
                 )
                 cursor.execute(
                     "DELETE FROM recipe_ingredients WHERE recipe_id = %s",
@@ -277,18 +278,19 @@ class RecipeDialog(QDialog):
                 )
                 rid = self.recipe_id
             else:
-                # Создание новой рецептуры
                 cursor.execute(
                     "INSERT INTO recipes (product_id, description, user_id) "
                     "VALUES (%s, %s, %s)",
-                    (product_id, self.desc_edit.toPlainText().strip(),
+                    (product_id,
+                     self.desc_edit.toPlainText().strip(),
                      self.parent().user_data['id'])
                 )
                 rid = cursor.lastrowid
 
             for material_id, amount in ingredients:
                 cursor.execute(
-                    "INSERT INTO recipe_ingredients (recipe_id, raw_material_id, amount) "
+                    "INSERT INTO recipe_ingredients "
+                    "(recipe_id, raw_material_id, amount) "
                     "VALUES (%s, %s, %s)",
                     (rid, material_id, amount)
                 )
@@ -306,40 +308,46 @@ class RecipeDialog(QDialog):
 
 
 class RecipeTab(QWidget):
-    #Вкладка «Рецептура» — список рецептур
+    #Вкладка «Рецептура»
     def __init__(self, user_data):
         super().__init__()
         self.user_data = user_data
 
-        layout = QVBoxLayout()
-        layout.addWidget(QLabel("Рецептуры продукции"))
+        main_layout = QVBoxLayout()
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
 
-        btn_layout = QHBoxLayout()
+
+        panel_layout = QHBoxLayout()
+        panel_layout.setContentsMargins(10, 8, 10, 8)
+
         refresh_btn = QPushButton("Обновить")
         refresh_btn.clicked.connect(self.load_data)
-        add_btn = QPushButton("+ Добавить")
+
+        add_btn = QPushButton("+ Добавить рецептуру")
         add_btn.clicked.connect(self.open_add_dialog)
-        edit_btn = QPushButton("✎ Изменить")
-        edit_btn.clicked.connect(self.open_edit_dialog)
-        del_btn = QPushButton("✕ Удалить")
-        del_btn.clicked.connect(self.delete_selected)
-        btn_layout.addWidget(refresh_btn)
-        btn_layout.addWidget(add_btn)
-        btn_layout.addWidget(edit_btn)
-        btn_layout.addWidget(del_btn)
-        btn_layout.addStretch()
-        layout.addLayout(btn_layout)
+
+        panel_layout.addWidget(refresh_btn)
+        panel_layout.addWidget(add_btn)
+        panel_layout.addStretch()
+
+        main_layout.addWidget(wrap_top_panel(panel_layout))
+
 
         self.table = QTableWidget()
-        self.table.setColumnCount(5)
-        self.table.setHorizontalHeaderLabels(
-            ["№", "Продукция", "Срок годности", "Ингредиенты", "Наценка, %"]
-        )
+        self.table.setColumnCount(6)
+        self.table.setHorizontalHeaderLabels([
+            "№", "Продукция", "Срок годности",
+            "Ингредиенты", "Наценка, %", "Действия"
+        ])
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        layout.addWidget(self.table)
+        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.verticalHeader().setVisible(False)
 
-        self.setLayout(layout)
+        main_layout.addWidget(self.table)
+        self.setLayout(main_layout)
+
         self.load_data()
 
     def load_data(self):
@@ -367,13 +375,25 @@ class RecipeTab(QWidget):
             """)
             rows = cursor.fetchall()
             self.table.setRowCount(len(rows))
+
             for i, row in enumerate(rows):
-                self.table.setItem(i, 0, QTableWidgetItem(str(row[0])))
+                rid = row[0]
+                self.table.setItem(i, 0, QTableWidgetItem(str(rid)))
                 self.table.setItem(i, 1, QTableWidgetItem(row[1]))
                 self.table.setItem(i, 2, QTableWidgetItem(str(row[2])))
                 self.table.setItem(i, 3, QTableWidgetItem(row[3] or ""))
                 self.table.setItem(i, 4, QTableWidgetItem(f"{float(row[4]):.2f}"))
+
+                self.table.setCellWidget(
+                    i, 5,
+                    make_action_buttons(
+                        partial(self.edit_recipe, rid),
+                        partial(self.delete_recipe, rid)
+                    )
+                )
+
             self.table.resizeColumnsToContents()
+            self.table.setColumnWidth(5, 78)
         except Exception as e:
             print(f"Ошибка загрузки рецептур: {e}")
         finally:
@@ -381,34 +401,21 @@ class RecipeTab(QWidget):
                 cursor.close()
             conn.close()
 
-    def _get_selected_id(self):
-        row = self.table.currentRow()
-        if row < 0:
-            return None
-        item = self.table.item(row, 0)
-        return int(item.text()) if item else None
-
     def open_add_dialog(self):
         dlg = RecipeDialog(self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.load_data()
 
-    def open_edit_dialog(self):
-        rid = self._get_selected_id()
-        if rid is None:
-            QMessageBox.information(self, "Выбор", "Выберите рецептуру в таблице")
-            return
+    def edit_recipe(self, rid):
         dlg = RecipeDialog(self, recipe_id=rid)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.load_data()
 
-    def delete_selected(self):
-        rid = self._get_selected_id()
-        if rid is None:
-            QMessageBox.information(self, "Выбор", "Выберите рецептуру в таблице")
-            return
+    def delete_recipe(self, rid):
         reply = QMessageBox.question(
-            self, "Удаление", "Удалить выбранную рецептуру?",
+            self, "Удаление",
+            f"Удалить рецептуру №{rid}?\n"
+            f"Ингредиенты рецептуры также будут удалены.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         )
         if reply != QMessageBox.StandardButton.Yes:
